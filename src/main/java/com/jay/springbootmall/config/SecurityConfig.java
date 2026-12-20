@@ -15,6 +15,17 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 public class SecurityConfig {
 
+    /**
+     * 不需登入即可呼叫的業務 API（唯一來源）。
+     * OpenApiConfig 也依這份清單決定 Swagger 是否顯示鎖頭，新增公開 API 時只需改這裡。
+     */
+    public static final String[] PUBLIC_API_PATHS = {
+            "/api/v1/members/register", // 會員註冊
+            "/api/v1/members/login",    // 會員登入
+            "/api/v1/products/**",      // 商品搜尋、詳情、分類
+            "/api/v1/bot/**"            // LINE Bot 推薦 API
+    };
+
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
     // 注入寫好的過濾器
@@ -38,11 +49,8 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/error").permitAll()
 
-                        // 🔓 【完全公開放行】
-                        .requestMatchers("/api/v1/members/register").permitAll() // 會員註冊
-                        .requestMatchers("/api/v1/members/login").permitAll()    // 會員登入
-                        .requestMatchers("/api/v1/products/**").permitAll()      // 商品搜尋、詳情、分類
-                        .requestMatchers("/api/v1/bot/**").permitAll()           // LINE Bot 推薦 API
+                        // 🔓 【完全公開放行】清單見 PUBLIC_API_PATHS
+                        .requestMatchers(PUBLIC_API_PATHS).permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll() // Swagger 介面
 
                         // 🔐 【管理員後台專屬限制】

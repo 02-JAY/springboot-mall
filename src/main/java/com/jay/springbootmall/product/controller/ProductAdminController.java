@@ -5,6 +5,7 @@ import com.jay.springbootmall.product.dto.ProductRequestDTO;
 import com.jay.springbootmall.product.service.ProductService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@Tag(name = "商品後台管理 API", description = "需 ADMIN 角色：新增、修改、上下架商品，以及查看含已下架商品的完整清單")
 @RestController
 @RequestMapping("/api/v1/admin/products")
 public class ProductAdminController {
