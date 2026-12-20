@@ -11,6 +11,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +20,7 @@ import java.util.HashMap;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional // 💡 超重要：測試完自動 Rollback（回滾），不會弄髒資料庫！
+@WithMockUser(roles = "ADMIN") // 後台 API 需要 ADMIN 角色，預設以管理員身分呼叫；個別測試可再覆寫
 public class ProductControllerTest {
     @Autowired
     private MockMvc mockMvc;
@@ -103,5 +107,24 @@ public class ProductControllerTest {
         mockMvc.perform(delete("/api/v1/admin/products/" + deletedProduct.getProductId()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("該商品目前已處於下架狀態")));
+    }
+
+    // ==========================================
+    // 3. 測試：權限控管，非管理員不得呼叫後台 API
+    // ==========================================
+    @Test
+    @WithAnonymousUser
+    @DisplayName("後台 API - 未登入應被拒絕（403）")
+    void adminApi_whenAnonymous_shouldBeForbidden() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/products"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "MEMBER")
+    @DisplayName("後台 API - 一般會員應被拒絕（403）")
+    void adminApi_whenMember_shouldBeForbidden() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/products"))
+                .andExpect(status().isForbidden());
     }
 }
