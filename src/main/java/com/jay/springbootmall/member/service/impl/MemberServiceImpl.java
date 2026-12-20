@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jay.springbootmall.exception.IllegalOperationException;
 import com.jay.springbootmall.exception.ResourceNotFoundException;
+import com.jay.springbootmall.exception.UnauthorizedException;
 import com.jay.springbootmall.member.dto.LoginRequest;
 import com.jay.springbootmall.member.dto.MemberResponse;
 import com.jay.springbootmall.member.dto.RegisterRequest;
@@ -13,6 +14,8 @@ import com.jay.springbootmall.member.model.Role;
 import com.jay.springbootmall.member.repository.MemberRepository;
 import com.jay.springbootmall.member.repository.RoleRepository;
 import com.jay.springbootmall.member.service.MemberService;
+import com.jay.springbootmall.util.JwtUtils;
+import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.MediaType;
@@ -37,6 +40,10 @@ public class MemberServiceImpl implements MemberService {
     private final MemberRepository memberRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtUtils jwtUtils;
+
+    private static final String LINE_AUTHORIZE_URL = "https://access.line.me/oauth2/v2.1/authorize";
+    private static final String LOGIN_FAILED_MESSAGE = "登入失敗：帳號或密碼錯誤";
 
     // ─── 核心修改 1：改由 application.properties 動態注入，上版不留機密 ───
     @Value("${line.auth.client-id}")
@@ -50,10 +57,12 @@ public class MemberServiceImpl implements MemberService {
 
     public MemberServiceImpl(MemberRepository memberRepository,
                              RoleRepository roleRepository,
-                             PasswordEncoder passwordEncoder) {
+                             PasswordEncoder passwordEncoder,
+                             JwtUtils jwtUtils) {
         this.memberRepository = memberRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtUtils = jwtUtils;
     }
 
     /**
@@ -102,11 +111,52 @@ public class MemberServiceImpl implements MemberService {
     }
 
     /**
-     * 【Update】核心綁定邏輯：整合 LINE OAuth 流程
+     * 【LINE 綁定 1/2】產生 LINE 授權網址。
+     * state 由後端簽發（含 memberId、10 分鐘有效），前端只需把使用者導向回傳的網址。
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public String createLineBindingAuthorizeUrl(Long memberId) {
+        if (!memberRepository.existsById(memberId)) {
+            throw new ResourceNotFoundException("找不到該會員，ID: " + memberId);
+        }
+        if (isBlank(lineClientId) || isBlank(lineRedirectUri)) {
+            throw new IllegalOperationException("系統尚未設定 LINE 登入參數（LINE_CLIENT_ID / LINE_REDIRECT_URI）");
+        }
+
+        return UriComponentsBuilder.fromUriString(LINE_AUTHORIZE_URL)
+                .queryParam("response_type", "code")
+                .queryParam("client_id", lineClientId)
+                .queryParam("redirect_uri", lineRedirectUri)
+                .queryParam("state", jwtUtils.generateLineBindingState(memberId))
+                .queryParam("scope", "profile openid")
+                .encode()
+                .toUriString();
+    }
+
+    /**
+     * 【LINE 綁定 2/2】LINE 導回 callback 時呼叫：先驗證 state 的簽章與期限，才取出 memberId 進行綁定。
      */
     @Override
     @Transactional
-    public MemberResponse processLineBinding(Long memberId, String code) {
+    public MemberResponse completeLineBinding(String code, String state) {
+        Long memberId;
+        try {
+            memberId = jwtUtils.parseLineBindingState(state);
+        } catch (Exception e) {
+            throw new IllegalOperationException("綁定連結無效或已過期，請重新發起 LINE 綁定");
+        }
+        return processLineBinding(memberId, code);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    /**
+     * 核心綁定邏輯：利用 LINE 授權碼換取 lineUserId 後寫入會員（memberId 必須已驗證過）
+     */
+    private MemberResponse processLineBinding(Long memberId, String code) {
         // 1. 遠端請求 LINE 伺服器，利用臨時 code 交換真實的 lineUserId
         String lineUserId = fetchLineUserIdFromLineServer(code);
 
@@ -119,9 +169,11 @@ public class MemberServiceImpl implements MemberService {
     }
 
     /**
-     * 【Update】綁定 LINE 帳號
+     * 將 lineUserId 寫入會員，並確保同一個 LINE 帳號不會綁到多位會員。
+     * <p>
+     * 注意：lineUserId 必須來自 LINE 伺服器（OAuth 流程），不可直接採用前端傳入的值，
+     * 因此不再對外開放 API，只由 {@link #completeLineBinding} 內部呼叫（保留 public 供單元測試）。
      */
-    @Override
     @Transactional
     public MemberResponse bindLineUserId(Long memberId, String lineUserId) {
         if (lineUserId == null || lineUserId.trim().isEmpty()) {
@@ -185,22 +237,20 @@ public class MemberServiceImpl implements MemberService {
     @Transactional(readOnly = true) // 確保能 Lazily 載入關聯的 Security
     public Member login(LoginRequest request) {
         // 1. 根據 Email 查出會員 (此時會一併載入 roles，因為 roles 是 EAGER)
+        // 帳號不存在、密碼錯誤、安全資料異常一律回同一個訊息（401），不透露帳號是否存在
         Member member = memberRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new IllegalOperationException("登入失敗：帳號或密碼錯誤"));
+                .orElseThrow(() -> new UnauthorizedException(LOGIN_FAILED_MESSAGE));
 
-        // 2. 檢查帳號啟用狀態
+        // 2. 從 1:1 關聯的 Security 物件中取出密碼雜湊值進行 BCrypt 比對
+        MemberSecurity security = member.getSecurity();
+        if (security == null || security.getPasswordHash() == null
+                || !passwordEncoder.matches(request.getPassword(), security.getPasswordHash())) {
+            throw new UnauthorizedException(LOGIN_FAILED_MESSAGE);
+        }
+
+        // 3. 密碼正確後才檢查帳號狀態，避免未持有密碼的人藉此得知「帳號存在但被停用」
         if (member.getStatus() != 1) {
             throw new IllegalStateException("該帳號已被停用，請聯繫管理員");
-        }
-
-        // 3. 從 1:1 關聯的 Security 物件中取出密碼雜湊值進行 BCrypt 比對
-        MemberSecurity security = member.getSecurity();
-        if (security == null || security.getPasswordHash() == null) { // 假設密碼欄位叫 passwordHash
-            throw new IllegalArgumentException("登入失敗：帳號安全資料異常");
-        }
-
-        if (!passwordEncoder.matches(request.getPassword(), security.getPasswordHash())) {
-            throw new IllegalArgumentException("登入失敗：帳號或密碼錯誤");
         }
 
         return member;

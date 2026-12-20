@@ -2,8 +2,10 @@ package com.jay.springbootmall.config;
 
 import com.jay.springbootmall.exception.IllegalOperationException;
 import com.jay.springbootmall.exception.ResourceNotFoundException;
+import com.jay.springbootmall.exception.UnauthorizedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -49,6 +51,18 @@ public class GlobalExceptionHandler {
                 .collect(Collectors.joining("; "));
 
         return buildResponseBody(HttpStatus.BAD_REQUEST, errorMessage);
+    }
+
+    // 身分驗證失敗（登入帳密錯誤等）→ 401
+    @ExceptionHandler(UnauthorizedException.class)
+    public ResponseEntity<Object> handleUnauthorized(UnauthorizedException ex) {
+        return buildResponseBody(HttpStatus.UNAUTHORIZED, ex.getMessage());
+    }
+
+    // 已登入但無權限（例如 @PreAuthorize 擋下存取他人資料）→ 403，統一回傳 JSON 格式
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<Object> handleAccessDenied(AccessDeniedException ex) {
+        return buildResponseBody(HttpStatus.FORBIDDEN, "權限不足：無法存取此資源");
     }
 
     // 💡 額外加碼：捕捉 JPA 樂觀鎖失敗 (當兩個使用者同時修改同一筆資料時)

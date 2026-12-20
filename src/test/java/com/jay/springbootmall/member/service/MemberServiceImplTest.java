@@ -2,6 +2,8 @@ package com.jay.springbootmall.member.service;
 
 import com.jay.springbootmall.exception.IllegalOperationException;
 import com.jay.springbootmall.exception.ResourceNotFoundException;
+import com.jay.springbootmall.exception.UnauthorizedException;
+import com.jay.springbootmall.util.JwtUtils;
 import com.jay.springbootmall.member.dto.LoginRequest;
 import com.jay.springbootmall.member.dto.MemberResponse;
 import com.jay.springbootmall.member.dto.RegisterRequest;
@@ -40,6 +42,9 @@ public class MemberServiceImplTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private JwtUtils jwtUtils;
+
     @InjectMocks
     private MemberServiceImpl memberService;
 
@@ -70,7 +75,7 @@ public class MemberServiceImplTest {
     void register_Success() {
         RegisterRequest request = new RegisterRequest();
         request.setEmail("newuser@example.com");
-        request.setPassword("123456");
+        request.setPassword("password123");
 
         Role role = new Role();
         role.setRoleName("ROLE_MEMBER");
@@ -113,10 +118,10 @@ public class MemberServiceImplTest {
     void login_Success() {
         LoginRequest request = new LoginRequest();
         request.setEmail("test@example.com");
-        request.setPassword("123456");
+        request.setPassword("password123");
 
         when(memberRepository.findByEmail(request.getEmail())).thenReturn(Optional.of(mockMember));
-        when(passwordEncoder.matches("123456", "hashed_password")).thenReturn(true);
+        when(passwordEncoder.matches("password123", "hashed_password")).thenReturn(true);
 
         Member result = memberService.login(request);
 
@@ -126,7 +131,7 @@ public class MemberServiceImplTest {
     }
 
     @Test
-    @DisplayName("會員登入 - 密碼錯誤，拋出 Exception")
+    @DisplayName("會員登入 - 密碼錯誤，拋出 UnauthorizedException（401）")
     void login_WrongPassword_ThrowsException() {
         LoginRequest request = new LoginRequest();
         request.setEmail("test@example.com");
@@ -135,7 +140,62 @@ public class MemberServiceImplTest {
         when(memberRepository.findByEmail(request.getEmail())).thenReturn(Optional.of(mockMember));
         when(passwordEncoder.matches("wrong_password", "hashed_password")).thenReturn(false);
 
-        assertThrows(IllegalArgumentException.class, () -> memberService.login(request));
+        assertThrows(UnauthorizedException.class, () -> memberService.login(request));
+    }
+
+    @Test
+    @DisplayName("會員登入 - 帳號不存在，與密碼錯誤回傳相同的 UnauthorizedException，不透露帳號是否存在")
+    void login_UnknownEmail_ThrowsSameUnauthorized() {
+        LoginRequest request = new LoginRequest();
+        request.setEmail("nobody@example.com");
+        request.setPassword("password123");
+
+        when(memberRepository.findByEmail(request.getEmail())).thenReturn(Optional.empty());
+
+        UnauthorizedException ex = assertThrows(UnauthorizedException.class, () -> memberService.login(request));
+        assertEquals("登入失敗：帳號或密碼錯誤", ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("會員登入 - 帳號已停用：密碼錯誤時仍回 401，不透露帳號被停用")
+    void login_DisabledAccountWithWrongPassword_ThrowsUnauthorized() {
+        mockMember.setStatus(0);
+        LoginRequest request = new LoginRequest();
+        request.setEmail("test@example.com");
+        request.setPassword("wrong_password");
+
+        when(memberRepository.findByEmail(request.getEmail())).thenReturn(Optional.of(mockMember));
+        when(passwordEncoder.matches("wrong_password", "hashed_password")).thenReturn(false);
+
+        assertThrows(UnauthorizedException.class, () -> memberService.login(request));
+    }
+
+    @Test
+    @DisplayName("會員登入 - 帳號已停用且密碼正確，拋出 IllegalStateException（403）")
+    void login_DisabledAccountWithCorrectPassword_ThrowsIllegalState() {
+        mockMember.setStatus(0);
+        LoginRequest request = new LoginRequest();
+        request.setEmail("test@example.com");
+        request.setPassword("password123");
+
+        when(memberRepository.findByEmail(request.getEmail())).thenReturn(Optional.of(mockMember));
+        when(passwordEncoder.matches("password123", "hashed_password")).thenReturn(true);
+
+        assertThrows(IllegalStateException.class, () -> memberService.login(request));
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // LINE 綁定 state 驗證
+    // ─────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("LINE 綁定 - state 無效或過期，拋出 IllegalOperationException，且不會呼叫 LINE 也不會寫入會員")
+    void completeLineBinding_InvalidState_ThrowsException() {
+        when(jwtUtils.parseLineBindingState("forged-state")).thenThrow(new IllegalArgumentException("bad state"));
+
+        assertThrows(IllegalOperationException.class,
+                () -> memberService.completeLineBinding("any-code", "forged-state"));
+        verify(memberRepository, never()).save(any());
     }
 
     // ─────────────────────────────────────────────────────────────
