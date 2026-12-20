@@ -23,16 +23,15 @@ public class ProductBotController {
     @Autowired
     private ProductService productService;
 
-    @Operation(summary = "LINE Bot 智慧推薦商品", description = "接收 AI 提煉後的關鍵字與分類，跨長文本與 JSON 規格篩選出最相關的 3 筆商品。")
+    @Operation(summary = "LINE Bot 智慧推薦商品", description = "接收 AI 提煉後的關鍵字與分類，跨長文本篩選出最相關的最多 3 筆商品。")
     @GetMapping("/recommendations")
     public ResponseEntity<List<Product>> getBotRecommendations(
-            @Parameter(description = "AI 提煉後的核心關鍵字（如：放鬆）", example = "放鬆")
+            @Parameter(description = "AI 提煉後的核心關鍵字", example = "放鬆")
             @RequestParam(required = false) String keyword,
 
-            @Parameter(description = "AI 預測的商品分類（如：FRAGRANCE_PACK）", example = "FRAGRANCE_PACK")
+            @Parameter(description = "AI 預測的商品分類", example = "FRAGRANCE_PACK")
             @RequestParam(required = false) ProductCategory category
     ) {
-        // 呼叫 Service 執行推薦邏輯
         List<Product> recommendations = productService.getBotRecommendations(keyword, category);
         return ResponseEntity.ok(recommendations);
     }

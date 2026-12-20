@@ -81,7 +81,7 @@ public interface ProductService {
 
 
     /**
-     * LINE Bot 專用：依據精煉後的關鍵字與分類進行智慧推薦
+     * LINE Bot 專用：依據精煉後的關鍵字與分類進行智慧推薦（最多 3 筆，查無結果時逐步降級放寬條件）
      */
     List<Product> getBotRecommendations(String keyword, ProductCategory category);
 
