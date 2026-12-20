@@ -3,7 +3,6 @@ package com.jay.springbootmall.product.service;
 import com.jay.springbootmall.product.repository.ProductRepository;
 import com.jay.springbootmall.product.model.Product;
 import com.jay.springbootmall.product.model.ProductCategory;
-import com.jay.springbootmall.product.service.ProductService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,81 +13,87 @@ import java.util.HashMap;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @Transactional
 public class ProductServiceTest {
-    @Autowired
-    private ProductService productService; // 測試主角：注入你的 Service 介面
+
+    // 使用不太可能與既有資料撞名的關鍵字，讓測試結果可預期
+    private static final String UNIQUE_KEYWORD = "UT除濕機X9";
 
     @Autowired
-    private ProductRepository productRepository; // 輔助配角：用來現做測試資料
+    private ProductService productService;
+
+    @Autowired
+    private ProductRepository productRepository;
+
+    private Product saveProduct(String name, ProductCategory category, int stock, boolean promo, int isDeleted) {
+        Product product = new Product();
+        product.setProductName(name);
+        product.setBrand("TestBrand");
+        product.setCategory(category);
+        product.setPrice(10000);
+        product.setStock(stock);
+        product.setIsPromo(promo);
+        product.setIsDeleted(isDeleted);
+        product.setProductSpec(new HashMap<>());
+        product.setImageUrl("https://example.com/test.png");
+        return productRepository.saveAndFlush(product);
+    }
 
     @Test
-    @DisplayName("LINE Bot推薦測試 - 應成功過濾已下架商品、依權重排序且受到 LIMIT 1 限制")
-    void getBotRecommendations_shouldFilterDeletedAndSortByPromoAndLimitToOne() {
-        // =================================================================
-        // 1. Arrange: 準備 3 筆除濕機測試資料，故意設下不同的狀態與權重
-        // =================================================================
+    @DisplayName("LINE Bot推薦 - 過濾下架/無庫存商品、促銷優先、最多 3 筆")
+    void getBotRecommendations_shouldFilterDeletedAndOutOfStock_andPutPromoFirst() {
+        saveProduct("【限時特惠】" + UNIQUE_KEYWORD, ProductCategory.DEHUMIDIFIER, 5, true, 0);
+        saveProduct("一般款 " + UNIQUE_KEYWORD, ProductCategory.DEHUMIDIFIER, 10, false, 0);
+        saveProduct("已下架 " + UNIQUE_KEYWORD, ProductCategory.DEHUMIDIFIER, 3, true, 1);
+        saveProduct("缺貨中 " + UNIQUE_KEYWORD, ProductCategory.DEHUMIDIFIER, 0, true, 0);
 
-        // 🥇 商品 A：正常上架、有促銷 -> 依照你的商業邏輯，這筆權重最高，預期要被撈出！
-        Product promoProduct = new Product();
-        promoProduct.setProductName("【限時特惠】豪華除濕機");
-        promoProduct.setBrand("Panasonic");
-        promoProduct.setCategory(ProductCategory.DEHUMIDIFIER);
-        promoProduct.setPrice(15000);
-        promoProduct.setStock(5);
-        promoProduct.setIsPromo(true); // 🎯 修正：這裡要改成 true，才是「促銷中」
-        promoProduct.setIsDeleted(0);
-        promoProduct.setProductSpec(new HashMap<>());
-        productRepository.saveAndFlush(promoProduct);
+        List<Product> result = productService.getBotRecommendations(UNIQUE_KEYWORD, ProductCategory.DEHUMIDIFIER);
 
-        // 🥈 商品 B：正常上架、沒促銷 -> 權重較低
-        Product normalProduct = new Product();
-        normalProduct.setProductName("一般家用除濕機");
-        normalProduct.setBrand("Muji");
-        normalProduct.setCategory(ProductCategory.DEHUMIDIFIER);
-        normalProduct.setPrice(8000);
-        normalProduct.setStock(10);
-        normalProduct.setIsPromo(false); // 沒促銷，維持 false
-        normalProduct.setIsDeleted(0);
-        normalProduct.setProductSpec(new HashMap<>());
-        productRepository.saveAndFlush(normalProduct);
-
-        // ❌ 商品 C：符合關鍵字，但早已下架 -> 鋼鐵防線，絕對不能撈出
-        Product deletedProduct = new Product();
-        deletedProduct.setProductName("絕版出清除濕機");
-        deletedProduct.setBrand("Sharp");
-        deletedProduct.setCategory(ProductCategory.DEHUMIDIFIER);
-        deletedProduct.setPrice(5000);
-        deletedProduct.setStock(0);
-        deletedProduct.setIsPromo(true);
-        deletedProduct.setIsDeleted(1); // 已下架
-        deletedProduct.setProductSpec(new HashMap<>());
-        productRepository.saveAndFlush(deletedProduct);
-
-        // =================================================================
-        // 2. Act: 模擬 LINE Bot 傳入條件，呼叫 Service 方法
-        // =================================================================
-        // 🎯 修正：第二個參數改傳入真正的 Enum 型態 ProductCategory.DEHUMIDIFIER
-        List<Product> result = productService.getBotRecommendations("除濕機", ProductCategory.DEHUMIDIFIER);
-
-        // =================================================================
-        // 3. Assert: 精準斷言驗證
-        // =================================================================
-        // 驗證 A：回傳不能為 null
         assertNotNull(result);
+        assertEquals(2, result.size(), "只有上架且有庫存的 2 筆應被推薦");
+        assertEquals("【限時特惠】" + UNIQUE_KEYWORD, result.get(0).getProductName(), "促銷商品應排在最前面");
+        assertTrue(result.stream().allMatch(p -> p.getIsDeleted() == 0), "不得推薦已下架商品");
+        assertTrue(result.stream().allMatch(p -> p.getStock() > 0), "不得推薦無庫存商品");
+    }
 
-        // 驗證 B：因為 SQL 有寫 LIMIT 1，回傳的 List 長度必須精準等於 1
-        assertEquals(1, result.size(), "LINE Bot 推薦商品數量應受到 LIMIT 1 限制");
+    @Test
+    @DisplayName("LINE Bot推薦 - 多個關鍵字以空白分隔，任一命中即可")
+    void getBotRecommendations_shouldMatchAnyToken() {
+        saveProduct(UNIQUE_KEYWORD + " 甲款", ProductCategory.DEHUMIDIFIER, 5, false, 0);
 
-        // 驗證 C：撈出來的那唯一一筆，必須是權重最高、且活著的「【限時特惠】豪華除濕機」
-        Product recommended = result.get(0);
-        assertEquals(0, recommended.getIsDeleted(), "推薦商品必須是未刪除的正常商品");
+        List<Product> result = productService.getBotRecommendations("查無此字ZZZ " + UNIQUE_KEYWORD, ProductCategory.DEHUMIDIFIER);
 
-        // 🎯 修正：如果你的 isPromo 欄位在 Entity 裡是 Boolean，斷言要改用 assertTrue 或比較 boolean
-        assertEquals(true, recommended.getIsPromo(), "應該優先推薦正在促銷的商品");
-        assertEquals("【限時特惠】豪華除濕機", recommended.getProductName());
+        assertEquals(1, result.size());
+        assertEquals(UNIQUE_KEYWORD + " 甲款", result.get(0).getProductName());
+    }
+
+    @Test
+    @DisplayName("LINE Bot推薦 - 分類內查無關鍵字時，降級為全站關鍵字搜尋")
+    void getBotRecommendations_shouldFallbackToKeywordAcrossCategories() {
+        // 商品在 DEHUMIDIFIER，但 AI 猜錯分類傳了 FRAGRANCE_PACK
+        saveProduct(UNIQUE_KEYWORD + " 跨分類", ProductCategory.DEHUMIDIFIER, 5, false, 0);
+
+        List<Product> result = productService.getBotRecommendations(UNIQUE_KEYWORD, ProductCategory.FRAGRANCE_PACK);
+
+        assertEquals(1, result.size());
+        assertEquals(UNIQUE_KEYWORD + " 跨分類", result.get(0).getProductName());
+    }
+
+    @Test
+    @DisplayName("LINE Bot推薦 - 關鍵字完全查無時，降級為該分類的保底推薦")
+    void getBotRecommendations_shouldFallbackToCategory() {
+        saveProduct("分類保底商品", ProductCategory.DEHUMIDIFIER, 5, true, 0);
+
+        List<Product> result = productService.getBotRecommendations("完全不存在的關鍵字QQ", ProductCategory.DEHUMIDIFIER);
+
+        assertFalse(result.isEmpty());
+        assertTrue(result.size() <= 3);
+        assertTrue(result.stream().allMatch(p -> p.getCategory() == ProductCategory.DEHUMIDIFIER),
+                "應退守為同分類商品");
     }
 }

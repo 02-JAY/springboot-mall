@@ -1,5 +1,9 @@
 HELP.md
 target/
+
+### 本機機密設定（DB 帳密、JWT、LINE 金鑰），Spring Boot 會自動讀取 ./config/ ###
+/config/
+.env
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
