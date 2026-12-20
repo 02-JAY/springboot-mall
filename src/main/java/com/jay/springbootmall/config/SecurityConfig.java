@@ -39,12 +39,15 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final InternalApiKeyFilter internalApiKeyFilter;
+    private final SecurityErrorHandler securityErrorHandler;
 
     // 注入寫好的過濾器
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
-                          InternalApiKeyFilter internalApiKeyFilter) {
+                          InternalApiKeyFilter internalApiKeyFilter,
+                          SecurityErrorHandler securityErrorHandler) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.internalApiKeyFilter = internalApiKeyFilter;
+        this.securityErrorHandler = securityErrorHandler;
     }
 
     @Bean
@@ -55,6 +58,11 @@ public class SecurityConfig {
 
                 // 2. 設定 Session 機制為無狀態（Stateless）
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+
+                // 未登入 / token 無效 → 401；角色不足 → 403，回傳格式與 GlobalExceptionHandler 一致
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(securityErrorHandler)
+                        .accessDeniedHandler(securityErrorHandler))
 
                 // 3. 網址與調度器權限精準控管
                 .authorizeHttpRequests(auth -> auth

@@ -2,6 +2,7 @@ package com.jay.springbootmall.config;
 
 import com.jay.springbootmall.util.JwtUtils;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +19,11 @@ import java.util.stream.Collectors;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    /** 記錄 token 驗證失敗原因的 request attribute，供 SecurityErrorHandler 回傳明確的錯誤訊息 */
+    public static final String JWT_ERROR_ATTRIBUTE = "jwt.error";
+    public static final String JWT_ERROR_EXPIRED = "expired";
+    public static final String JWT_ERROR_INVALID = "invalid";
 
     private final JwtUtils jwtUtils;
 
@@ -63,9 +69,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     SecurityContextHolder.getContext().setAuthentication(authentication);
                 }
 
+            } catch (ExpiredJwtException e) {
+                // Token 過期：不塞入安全上下文，記下原因，交給 SecurityErrorHandler 回傳 401 並說明
+                request.setAttribute(JWT_ERROR_ATTRIBUTE, JWT_ERROR_EXPIRED);
+                logger.warn("JWT 已過期: " + e.getMessage());
             } catch (Exception e) {
-                // Token 過期或竄改，不塞入安全上下文，直接放行交給後續 SecurityConfig 攔截回傳 403/401
-                logger.error("JWT 驗證失敗: " + e.getMessage());
+                // Token 竄改、簽章金鑰不符或格式錯誤
+                request.setAttribute(JWT_ERROR_ATTRIBUTE, JWT_ERROR_INVALID);
+                logger.warn("JWT 驗證失敗: " + e.getMessage());
             }
         }
 

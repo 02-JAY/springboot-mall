@@ -114,10 +114,10 @@ public class ProductControllerTest {
     // ==========================================
     @Test
     @WithAnonymousUser
-    @DisplayName("後台 API - 未登入應被拒絕（403）")
-    void adminApi_whenAnonymous_shouldBeForbidden() throws Exception {
+    @DisplayName("後台 API - 未登入應回 401")
+    void adminApi_whenAnonymous_shouldBeUnauthorized() throws Exception {
         mockMvc.perform(get("/api/v1/admin/products"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

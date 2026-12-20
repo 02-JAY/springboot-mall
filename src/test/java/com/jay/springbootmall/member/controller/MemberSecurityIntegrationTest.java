@@ -55,6 +55,7 @@ class MemberSecurityIntegrationTest {
     @Autowired private MemberService memberService;
     @Autowired private MemberRepository memberRepository;
     @Autowired private JwtUtils jwtUtils;
+    @org.springframework.beans.factory.annotation.Value("${jwt.secret}") private String testSecret;
 
     private MemberResponse alice;
     private MemberResponse bob;
@@ -120,10 +121,10 @@ class MemberSecurityIntegrationTest {
         }
 
         @Test
-        @DisplayName("未登入不能查詢會員資料（403）")
+        @DisplayName("未登入不能查詢會員資料（401）")
         void anonymous_cannotReadProfile() throws Exception {
             mockMvc.perform(get("/api/v1/members/" + alice.getId()))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isUnauthorized());
         }
     }
 
@@ -263,11 +264,69 @@ class MemberSecurityIntegrationTest {
         }
 
         @Test
-        @DisplayName("LINE 綁定 state 不能拿來當作登入憑證（403）")
+        @DisplayName("LINE 綁定 state 不能拿來當作登入憑證（401）")
         void stateToken_cannotBeUsedAsAccessToken() throws Exception {
             String state = jwtUtils.generateLineBindingState(alice.getId());
             mockMvc.perform(get("/api/v1/members/" + alice.getId()).header(HttpHeaders.AUTHORIZATION, bearer(state)))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Nested
+    @DisplayName("token 問題回傳明確的錯誤訊息")
+    class TokenErrorTests {
+
+        @Test
+        @DisplayName("用不同金鑰簽的 token（例如伺服器金鑰變更前拿到的）→ 401，提示重新登入")
+        void tokenSignedWithOtherKey_returns401WithReason() throws Exception {
+            JwtUtils otherKey = new JwtUtils("another-secret-key-another-secret-key-another-secret-key-0123");
+            String foreign = otherKey.generateToken(alice.getId(), alice.getEmail(), Set.of("ROLE_MEMBER"));
+
+            mockMvc.perform(get("/api/v1/members/" + alice.getId()).header(HttpHeaders.AUTHORIZATION, bearer(foreign)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message", containsString("token 無效")));
+        }
+
+        @Test
+        @DisplayName("過期的 token → 401，提示登入已過期")
+        void expiredToken_returns401WithReason() throws Exception {
+            String expired = io.jsonwebtoken.Jwts.builder()
+                    .subject(alice.getEmail())
+                    .claim("memberId", alice.getId())
+                    .claim("roles", java.util.List.of("ROLE_MEMBER"))
+                    .issuedAt(new java.util.Date(System.currentTimeMillis() - 7_200_000))
+                    .expiration(new java.util.Date(System.currentTimeMillis() - 3_600_000))
+                    .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(testSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                    .compact();
+
+            mockMvc.perform(get("/api/v1/members/" + alice.getId()).header(HttpHeaders.AUTHORIZATION, bearer(expired)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message", containsString("已過期")));
+        }
+
+        @Test
+        @DisplayName("沒帶 token → 401，提示先登入")
+        void noToken_returns401WithHint() throws Exception {
+            mockMvc.perform(get("/api/v1/admin/products"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message", containsString("尚未登入")));
+        }
+
+        @Test
+        @DisplayName("已登入但沒有任何角色 → 403，訊息說明是角色不足")
+        void tokenWithoutRoles_returns403WithReason() throws Exception {
+            String noRoles = bearer(jwtUtils.generateToken(alice.getId(), alice.getEmail(), Set.of()));
+            mockMvc.perform(get("/api/v1/members/" + alice.getId()).header(HttpHeaders.AUTHORIZATION, noRoles))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.message", containsString("權限不足")));
+        }
+
+        @Test
+        @DisplayName("一般會員呼叫後台 API → 403，格式與其他錯誤一致")
+        void memberCallingAdminApi_returns403() throws Exception {
+            mockMvc.perform(get("/api/v1/admin/products").header(HttpHeaders.AUTHORIZATION, aliceToken))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.message", containsString("權限不足")));
         }
     }
 
