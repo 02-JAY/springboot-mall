@@ -28,6 +28,9 @@ public class OpenApiConfig {
     /** JWT 認證方式名稱，供各 Controller 的 @SecurityRequirement 引用 */
     public static final String SECURITY_SCHEME = "bearerAuth";
 
+    /** 內部 API 金鑰的認證方式名稱 */
+    public static final String INTERNAL_API_KEY_SCHEME = "internalApiKey";
+
     @Bean
     public OpenAPI customOpenAPI() {
         return new OpenAPI()
@@ -47,31 +50,46 @@ public class OpenApiConfig {
                                         .type(SecurityScheme.Type.HTTP)
                                         .scheme("bearer")
                                         .bearerFormat("JWT")
-                                        .description("請輸入登入成功後取得的 JWT Token（不需輸入 Bearer 字樣）")));
+                                        .description("請輸入登入成功後取得的 JWT Token（不需輸入 Bearer 字樣）"))
+                        .addSecuritySchemes(INTERNAL_API_KEY_SCHEME,
+                                new SecurityScheme()
+                                        .type(SecurityScheme.Type.APIKEY)
+                                        .in(SecurityScheme.In.HEADER)
+                                        .name(InternalApiKeyFilter.HEADER_NAME)
+                                        .description("內部服務（LINE Bot）專用金鑰，對應環境變數 INTERNAL_API_KEY")));
     }
 
     /**
-     * 依 {@link SecurityConfig#PUBLIC_API_PATHS} 自動標示鎖頭：公開路徑不加，其餘 API 一律加上。
-     * Swagger 只會對有鎖頭的 API 附帶 Authorize 的 token，因此這份判斷必須與實際權限一致。
-     * 使用 GlobalOpenApiCustomizer，所有分組都會套用。
+     * 依 SecurityConfig 的路徑清單自動標示認證方式，所有分組都會套用：
+     * <ul>
+     *   <li>{@link SecurityConfig#PUBLIC_API_PATHS}：公開，不加鎖頭</li>
+     *   <li>{@link SecurityConfig#INTERNAL_API_PATHS}：內部 API 金鑰</li>
+     *   <li>其餘：JWT</li>
+     * </ul>
+     * Swagger 只會對標示了認證方式的 API 附帶對應的憑證，因此這份判斷必須與實際權限一致。
      */
     @Bean
     public GlobalOpenApiCustomizer securityByPathCustomizer() {
         AntPathMatcher matcher = new AntPathMatcher();
-        SecurityRequirement requirement = new SecurityRequirement().addList(SECURITY_SCHEME);
+        SecurityRequirement jwt = new SecurityRequirement().addList(SECURITY_SCHEME);
+        SecurityRequirement internalKey = new SecurityRequirement().addList(INTERNAL_API_KEY_SCHEME);
 
         return openApi -> {
             if (openApi.getPaths() == null) {
                 return;
             }
             openApi.getPaths().forEach((path, pathItem) -> {
-                boolean isPublic = Arrays.stream(SecurityConfig.PUBLIC_API_PATHS)
-                        .anyMatch(pattern -> matcher.match(pattern, path));
-                if (!isPublic) {
-                    pathItem.readOperations().forEach(operation -> operation.setSecurity(List.of(requirement)));
+                if (matchesAny(matcher, SecurityConfig.INTERNAL_API_PATHS, path)) {
+                    pathItem.readOperations().forEach(operation -> operation.setSecurity(List.of(internalKey)));
+                } else if (!matchesAny(matcher, SecurityConfig.PUBLIC_API_PATHS, path)) {
+                    pathItem.readOperations().forEach(operation -> operation.setSecurity(List.of(jwt)));
                 }
             });
         };
+    }
+
+    private static boolean matchesAny(AntPathMatcher matcher, String[] patterns, String path) {
+        return Arrays.stream(patterns).anyMatch(pattern -> matcher.match(pattern, path));
     }
 
     /** 預設分組：列出所有 API */

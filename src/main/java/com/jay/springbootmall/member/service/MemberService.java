@@ -12,11 +12,11 @@ public interface MemberService {
     // 【Read】透過 ID 查詢會員
     MemberResponse getMemberById(Long id);
 
-    // 【Update】綁定 LINE 帳號
-    MemberResponse processLineBinding(Long memberId, String code);
+    // 【LINE 綁定 1/2】產生 LINE 授權網址（state 為簽章過、10 分鐘有效的 token）
+    String createLineBindingAuthorizeUrl(Long memberId);
 
-    // 【Update】綁定 LINE 帳號
-    MemberResponse bindLineUserId(Long memberId, String lineUserId);
+    // 【LINE 綁定 2/2】LINE 導回後：驗證 state、向 LINE 換取 lineUserId 並寫入會員
+    MemberResponse completeLineBinding(String code, String state);
 
     // 【Update】修改密碼
     void updatePassword(Long id, String oldPassword, String newPassword);
@@ -24,9 +24,9 @@ public interface MemberService {
     // 【Delete】停用會員帳號（軟刪除）
     void disableMember(Long id);
 
-    // ：登入驗證方法，成功則回傳會員資料，失敗則拋出異常
+    // 登入驗證方法，成功則回傳會員資料；帳密錯誤拋出 UnauthorizedException（401）
     Member login(LoginRequest request);
 
-    // 透過 LINE User ID 查詢會員
+    // 透過 LINE User ID 查詢會員（供內部 LINE Bot 使用）
     MemberResponse getMemberByLineUserId(String lineUserId);
 }

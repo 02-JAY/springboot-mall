@@ -52,7 +52,7 @@ public class MemberClientControllerTest {
     public void register_Success() throws Exception {
         RegisterRequest request = new RegisterRequest();
         request.setEmail("test@example.com");
-        request.setPassword("123456");
+        request.setPassword("password123");
 
         MemberResponse mockResponse = new MemberResponse(
                 1L,
@@ -79,7 +79,7 @@ public class MemberClientControllerTest {
     public void login_Success() throws Exception {
         LoginRequest request = new LoginRequest();
         request.setEmail("test@example.com");
-        request.setPassword("123456");
+        request.setPassword("password123");
 
         Member mockMember = new Member();
         mockMember.setId(1L);

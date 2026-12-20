@@ -7,7 +7,8 @@ import jakarta.validation.constraints.NotBlank;
 @Schema(description = "會員登入請求參數")
 public class LoginRequest {
 
-    @Schema(description = "會員註冊的電子信箱", example = "test@gmail.com")
+    // dev 環境中，Swagger 會自動把範例換成 dev 測試管理員帳號（見 MemberDevOpenApiConfig）
+    @Schema(description = "會員註冊的電子信箱", example = "admin@mall.local")
     @NotBlank(message = "Email 不能為空")
     @Email(message = "Email 格式不正確")
     private String email;
